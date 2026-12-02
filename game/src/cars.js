@@ -1,139 +1,127 @@
-// Car silhouettes: three original rear-view cars, drawn from paths,
-// scaled by the renderer. No images, no assets — pure canvas.
-import { VIEW_H } from './config.js';
+// Car silhouettes seen from behind: three body kinds that read apart at a glance.
+// All drawn from paths, no image files.
 
-// Draw one car rear view. (x, y) is the centre of the road contact
-// patch; `s` scales the car (1 = the player's car on screen).
-// `shape` is wedge | open | hatch; `tilt` leans the body in a drift.
-export function drawCar(ctx, x, y, s, shape, body, dark, glass, tilt = 0) {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.scale(s, s);
-  ctx.rotate(tilt);
-  const W = 150; // body half-width at the base, in car units
-  // Shadow on the road.
-  ctx.fillStyle = 'rgba(0,0,0,0.35)';
-  ctx.beginPath();
-  ctx.ellipse(0, 4, W * 1.02, 16, 0, 0, Math.PI * 2);
-  ctx.fill();
-  // Wheels.
-  ctx.fillStyle = '#101014';
-  roundRect(ctx, -W - 6, -34, 22, 46, 6); ctx.fill();
-  roundRect(ctx, W - 16, -34, 22, 46, 6); ctx.fill();
-  // Body: silhouette differs per shape.
-  ctx.fillStyle = body;
-  ctx.strokeStyle = dark;
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  if (shape === 'wedge') {
-    // Low wide wedge coupe: long nose-down deck, thin glasshouse.
-    ctx.moveTo(-W, -8);
-    ctx.lineTo(-W + 14, -52);
-    ctx.lineTo(-W + 52, -66);
-    ctx.lineTo(W - 52, -66);
-    ctx.lineTo(W - 14, -52);
-    ctx.lineTo(W, -8);
-    ctx.lineTo(W - 8, 6);
-    ctx.lineTo(-W + 8, 6);
-    ctx.closePath();
-  } else if (shape === 'open') {
-    // Open-wheel roadster: narrow cockpit, exposed wheels, big wing.
-    ctx.moveTo(-W * 0.72, -6);
-    ctx.lineTo(-W * 0.62, -44);
-    ctx.lineTo(-W * 0.34, -58);
-    ctx.lineTo(W * 0.34, -58);
-    ctx.lineTo(W * 0.62, -44);
-    ctx.lineTo(W * 0.72, -6);
-    ctx.lineTo(W * 0.62, 6);
-    ctx.lineTo(-W * 0.62, 6);
-    ctx.closePath();
-  } else {
-    // Boxy hatch: tall roof, upright tailgate.
-    ctx.moveTo(-W * 0.94, -6);
-    ctx.lineTo(-W * 0.9, -72);
-    ctx.lineTo(-W * 0.62, -96);
-    ctx.lineTo(W * 0.62, -96);
-    ctx.lineTo(W * 0.9, -72);
-    ctx.lineTo(W * 0.94, -6);
-    ctx.lineTo(W * 0.82, 6);
-    ctx.lineTo(-W * 0.82, 6);
-    ctx.closePath();
-  }
-  ctx.fill();
-  ctx.stroke();
-  // Rear glass.
-  ctx.fillStyle = glass;
-  ctx.beginPath();
-  if (shape === 'wedge') {
-    ctx.moveTo(-W + 44, -58);
-    ctx.lineTo(-W + 58, -64);
-    ctx.lineTo(W - 58, -64);
-    ctx.lineTo(W - 44, -58);
-    ctx.lineTo(W - 40, -40);
-    ctx.lineTo(-W + 40, -40);
-    ctx.closePath();
-  } else if (shape === 'open') {
-    ctx.moveTo(-W * 0.3, -54);
-    ctx.lineTo(W * 0.3, -54);
-    ctx.lineTo(W * 0.26, -34);
-    ctx.lineTo(-W * 0.26, -34);
-    ctx.closePath();
-  } else {
-    ctx.moveTo(-W * 0.6, -90);
-    ctx.lineTo(W * 0.6, -90);
-    ctx.lineTo(W * 0.66, -48);
-    ctx.lineTo(-W * 0.66, -48);
-    ctx.closePath();
-  }
-  ctx.fill();
-  // Spoiler / wing.
-  ctx.fillStyle = dark;
-  if (shape === 'open') {
-    roundRect(ctx, -W * 1.05, -66, W * 2.1, 12, 4); ctx.fill();
-    roundRect(ctx, -W * 0.7, -56, 10, 26, 3); ctx.fill();
-    roundRect(ctx, W * 0.7 - 10, -56, 10, 26, 3); ctx.fill();
-  } else if (shape === 'wedge') {
-    roundRect(ctx, -W * 0.92, -58, W * 1.84, 10, 4); ctx.fill();
-  } else {
-    roundRect(ctx, -W * 0.88, -100, W * 1.76, 12, 5); ctx.fill();
-  }
-  // Taillights: full-width bar on wedge/hatch, twin pods on open.
-  ctx.fillStyle = '#ff2a1e';
-  ctx.shadowColor = '#ff2a1e';
-  ctx.shadowBlur = 12;
-  if (shape === 'open') {
-    roundRect(ctx, -W * 0.66, -26, 34, 10, 4); ctx.fill();
-    roundRect(ctx, W * 0.66 - 34, -26, 34, 10, 4); ctx.fill();
-  } else {
-    roundRect(ctx, -W * 0.86, -26, W * 1.72, 10, 4); ctx.fill();
-  }
-  ctx.shadowBlur = 0;
-  // Bumper + exhausts.
-  ctx.fillStyle = dark;
-  roundRect(ctx, -W * 0.9, -8, W * 1.8, 12, 4); ctx.fill();
-  ctx.fillStyle = '#c8ccd4';
-  ctx.beginPath(); ctx.arc(-W * 0.32, -2, 6, 0, Math.PI * 2); ctx.fill();
-  ctx.beginPath(); ctx.arc(W * 0.32, -2, 6, 0, Math.PI * 2); ctx.fill();
-  ctx.restore();
+function shade(hex, amount) {
+  const n = parseInt(hex.slice(1), 16);
+  const ch = (v) => Math.max(0, Math.min(255, Math.round(v + amount * 255)));
+  const r = ch(n >> 16), g = ch((n >> 8) & 255), b = ch(n & 255);
+  return `rgb(${r},${g},${b})`;
 }
 
-// How tall a car of this shape stands on screen, in car units —
-// used to place the sprite so its wheels sit on the road.
-export function carHeight(shape) {
-  return shape === 'hatch' ? 100 : shape === 'open' ? 78 : 72;
+function wheel(ctx, x, y, w, h) {
+  ctx.fillStyle = '#121216';
+  ctx.beginPath();
+  ctx.roundRect(x - w / 2, y - h, w, h, w * 0.25);
+  ctx.fill();
+  ctx.fillStyle = '#3a3a44';
+  ctx.fillRect(x - w * 0.3, y - h * 0.8, w * 0.6, h * 0.12);
 }
 
-function roundRect(ctx, x, y, w, h, r) {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.arcTo(x + w, y, x + w, y + h, r);
-  ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r);
-  ctx.arcTo(x, y, x + w, y, r);
+function taillights(ctx, left, right, y, w, h, braking) {
+  ctx.fillStyle = braking ? '#ff3b30' : '#b3141c';
+  ctx.fillRect(left, y, w, h);
+  ctx.fillRect(right - w, y, w, h);
+  if (braking) {
+    ctx.save();
+    ctx.globalAlpha = 0.35;
+    ctx.fillStyle = '#ff6b5e';
+    ctx.beginPath();
+    ctx.ellipse(left + w / 2, y + h / 2, w * 1.3, h * 2.2, 0, 0, Math.PI * 2);
+    ctx.ellipse(right - w / 2, y + h / 2, w * 1.3, h * 2.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+}
+
+function drawCoupe(ctx, car, w, braking) {
+  const h = w * 0.42;
+  wheel(ctx, -w * 0.38, 0, w * 0.2, h * 0.42);
+  wheel(ctx, w * 0.38, 0, w * 0.2, h * 0.42);
+  ctx.fillStyle = car.paint;
+  ctx.beginPath(); // low wedge body
+  ctx.moveTo(-w * 0.5, -h * 0.18);
+  ctx.lineTo(-w * 0.47, -h * 0.62);
+  ctx.lineTo(-w * 0.26, -h * 0.98);
+  ctx.lineTo(w * 0.26, -h * 0.98);
+  ctx.lineTo(w * 0.47, -h * 0.62);
+  ctx.lineTo(w * 0.5, -h * 0.18);
   ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#1a2233'; // raked rear glass
+  ctx.beginPath();
+  ctx.moveTo(-w * 0.3, -h * 0.66); ctx.lineTo(-w * 0.22, -h * 0.92);
+  ctx.lineTo(w * 0.22, -h * 0.92); ctx.lineTo(w * 0.3, -h * 0.66);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = car.trim; // wing
+  ctx.fillRect(-w * 0.46, -h * 1.12, w * 0.92, h * 0.09);
+  ctx.fillRect(-w * 0.34, -h * 1.05, w * 0.04, h * 0.2);
+  ctx.fillRect(w * 0.3, -h * 1.05, w * 0.04, h * 0.2);
+  ctx.fillStyle = shade(car.paint, -0.25);
+  ctx.fillRect(-w * 0.5, -h * 0.3, w, h * 0.12);
+  taillights(ctx, -w * 0.46, w * 0.46, -h * 0.56, w * 0.17, h * 0.09, braking);
+  ctx.fillStyle = '#111';
+  ctx.fillRect(-w * 0.12, -h * 0.4, w * 0.24, h * 0.1); // plate
 }
 
-// The player's car sits this far up from the bottom of the frame.
-export function playerCarY() {
-  return VIEW_H - 96;
+function drawRoadster(ctx, car, w, braking) {
+  const h = w * 0.44;
+  wheel(ctx, -w * 0.4, 0, w * 0.22, h * 0.6); // exposed wheels stand proud
+  wheel(ctx, w * 0.4, 0, w * 0.22, h * 0.6);
+  ctx.fillStyle = car.paint;
+  ctx.beginPath(); // narrow tub between the wheels
+  ctx.moveTo(-w * 0.27, -h * 0.12);
+  ctx.lineTo(-w * 0.22, -h * 0.62);
+  ctx.lineTo(w * 0.22, -h * 0.62);
+  ctx.lineTo(w * 0.27, -h * 0.12);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = shade(car.paint, -0.2); // sidepods
+  ctx.fillRect(-w * 0.3, -h * 0.36, w * 0.6, h * 0.14);
+  ctx.strokeStyle = car.trim; // roll hoop
+  ctx.lineWidth = w * 0.035;
+  ctx.beginPath();
+  ctx.moveTo(-w * 0.1, -h * 0.62); ctx.lineTo(-w * 0.07, -h * 0.98);
+  ctx.lineTo(w * 0.07, -h * 0.98); ctx.lineTo(w * 0.1, -h * 0.62);
+  ctx.stroke();
+  ctx.fillStyle = '#f7f7f2'; // helmet
+  ctx.beginPath(); ctx.arc(0, -h * 0.8, w * 0.07, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = car.paint;
+  ctx.fillRect(-w * 0.07, -h * 0.82, w * 0.14, h * 0.04);
+  ctx.fillStyle = car.trim; // tall rear wing on struts
+  ctx.fillRect(-w * 0.32, -h * 1.22, w * 0.64, h * 0.1);
+  ctx.fillRect(-w * 0.02, -h * 1.12, w * 0.04, h * 0.5);
+  taillights(ctx, -w * 0.06, w * 0.06, -h * 0.3, w * 0.12, h * 0.07, braking);
+}
+
+function drawHatch(ctx, car, w, braking) {
+  const h = w * 0.62;
+  wheel(ctx, -w * 0.36, 0, w * 0.18, h * 0.3);
+  wheel(ctx, w * 0.36, 0, w * 0.18, h * 0.3);
+  ctx.fillStyle = car.paint;
+  ctx.beginPath(); // tall, square-backed box
+  ctx.roundRect(-w * 0.45, -h * 0.96, w * 0.9, h * 0.86, w * 0.06);
+  ctx.fill();
+  ctx.fillStyle = '#1a2233'; // upright rear window
+  ctx.fillRect(-w * 0.34, -h * 0.88, w * 0.68, h * 0.3);
+  ctx.fillStyle = car.trim; // roof spoiler + black bumper
+  ctx.fillRect(-w * 0.38, -h * 1.0, w * 0.76, h * 0.06);
+  ctx.fillRect(-w * 0.47, -h * 0.24, w * 0.94, h * 0.12);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(-w * 0.04, -h * 0.96, w * 0.08, h * 0.86); // racing stripe
+  taillights(ctx, -w * 0.43, w * 0.43, -h * 0.52, w * 0.1, h * 0.16, braking);
+}
+
+const BODIES = { coupe: drawCoupe, roadster: drawRoadster, hatch: drawHatch };
+
+// Draw a car whose rear bumper sits at (x, y), `width` pixels across.
+export function drawCar(ctx, car, x, y, width, { steer = 0, braking = false, bounce = 0 } = {}) {
+  if (width < 2) return;
+  ctx.save();
+  ctx.translate(x, y + bounce);
+  ctx.fillStyle = 'rgba(0,0,0,0.38)';
+  ctx.beginPath();
+  ctx.ellipse(0, 0, width * 0.56, width * 0.07, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.rotate(steer * 0.035);
+  BODIES[car.kind](ctx, car, width, braking);
+  ctx.restore();
 }

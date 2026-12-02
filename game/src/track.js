@@ -1,133 +1,127 @@
-// Track tables: turn a track's sections into road segments, and give
-// the minimap the track's top-down shape. No drawing here.
-import { SEG_LEN, RUMBLE, SHARP_CURVE, BRAKE_BOARD_LEAD } from './config.js';
-import { makeRng, chance, range } from './random.js';
+// Track builder: turns a section table into a looped list of road segments,
+// places roadside props and brake boards, and traces the minimap outline.
 
-// Ease a curve or hill in and out so the road never kinks.
-function easeIn(a, b, t) {
-  return a + (b - a) * t * t;
-}
-function easeInOut(a, b, t) {
-  return a + (b - a) * (-Math.cos(t * Math.PI) / 2 + 0.5);
-}
+import { ROAD } from './config.js';
 
-// One segment of road. p1/p2 are world points, filled by the renderer.
-export function makeSegment(index) {
+const easeIn = (a, b, t) => a + (b - a) * t * t;
+const easeInOut = (a, b, t) => a + (b - a) * (-Math.cos(t * Math.PI) / 2 + 0.5);
+
+export const HAIRPIN = 4.5; // curve strength that earns brake boards
+
+const STRETCH = 1.6; // every section is this much longer than its table entry
+
+export function buildTrack(spec) {
+  const segments = [];
+  let height = 0;
+
+  const addSegment = (curve, y) => {
+    const index = segments.length;
+    segments.push({
+      index,
+      curve,
+      y1: height,
+      y2: y,
+      band: Math.floor(index / ROAD.rumbleLength) % 2,
+      props: [],
+      clip: 0,
+      screen: null,
+    });
+    height = y;
+  };
+
+  for (const [rawCount, curve, hill] of spec.sections) {
+    const count = Math.round(rawCount * STRETCH);
+    const enter = Math.round(count / 4);
+    const hold = Math.round(count / 2);
+    const leave = count - enter - hold;
+    const startY = height;
+    const endY = startY + hill * 60;
+    const total = enter + hold + leave;
+    for (let i = 0; i < enter; i++) addSegment(easeIn(0, curve, i / enter), easeInOut(startY, endY, i / total));
+    for (let i = 0; i < hold; i++) addSegment(curve, easeInOut(startY, endY, (enter + i) / total));
+    for (let i = 0; i < leave; i++) addSegment(easeInOut(curve, 0, i / leave), easeInOut(startY, endY, (enter + hold + i) / total));
+  }
+
+  // Close the loop in height so lap 2 meets lap 1 without a step.
+  const drop = height;
+  segments.forEach((s, i) => {
+    s.y1 -= drop * (i / segments.length);
+    s.y2 -= drop * ((i + 1) / segments.length);
+  });
+
+  placeProps(segments, spec);
+  let turn = 0;
+  for (const s of segments) { s.turn = turn; turn += s.curve; } // for sky parallax
   return {
-    index,
-    curve: 0,
-    y: 0,
-    // Roadside dressing, decided once per segment at build time.
-    tree: 0, // 0 none, 1 palm/tree, 2 lamp, 3 sign, 4 neon sign
-    treeSide: 1,
-    brakeBoard: 0, // 0 none, 1 left chevrons, 2 right chevrons
-    gantry: false, // start/finish gantry across the road
-    p1: { x: 0, y: 0, z: 0 },
-    p2: { x: 0, y: 0, z: 0 },
+    spec,
+    segments,
+    length: segments.length * ROAD.segmentLength,
+    outline: traceOutline(segments),
   };
 }
 
-// Build the segment list for a track definition. `seed` fixes the
-// roadside dressing so the same track always looks the same.
-export function buildTrack(trackDef, seed) {
-  const rng = makeRng(seed);
-  const segments = [];
-  let y = 0;
-  for (const [length, curve, hill] of trackDef.sections) {
-    const startY = y;
-    const endY = startY + hill * SEG_LEN;
-    for (let n = 0; n < length; n++) {
-      const seg = makeSegment(segments.length);
-      const t = n / length;
-      seg.curve = easeInOut(0, curve, t);
-      seg.y = easeInOut(startY, endY, t);
-      segments.push(seg);
+function placeProps(segments, spec) {
+  const n = segments.length;
+  for (let i = 0; i < n; i++) {
+    const s = segments[i];
+    if (i % 6 === 3) {
+      s.props.push({ kind: spec.prop, offset: -1.9 - (i % 12 === 3 ? 0.6 : 0) });
+      s.props.push({ kind: spec.prop, offset: 1.9 + (i % 18 === 9 ? 0.7 : 0) });
     }
-    y = endY;
-  }
-  // The road must close smoothly: force the last stretch flat, then
-  // ramp the elevation back to zero so the start line has no cliff:
-  // the sections' hills sum to a residual, and without the ramp the
-  // last segment would sit thousands of units above segment 0.
-  for (let i = 0; i < 8; i++) {
-    const seg = segments[segments.length - 1 - i];
-    seg.curve = easeIn(seg.curve, 0, i / 8);
-    seg.y = easeIn(seg.y, y, i / 8);
-  }
-  const endY = y;
-  const total = segments.length;
-  for (const seg of segments) seg.y -= endY * (seg.index / total);
-  // World positions, cumulative along the road.
-  let z = 0;
-  for (const seg of segments) {
-    seg.p1.z = z;
-    seg.p2.z = z + SEG_LEN;
-    seg.p1.y = seg.y;
-    seg.p2.y = seg.y;
-    z += SEG_LEN;
-  }
-  // Start/finish gantry on segment 0.
-  segments[0].gantry = true;
-  // Brake boards before sharp corners, roadside trees/signs elsewhere.
-  for (let i = 0; i < total; i++) {
-    const seg = segments[i];
-    const ahead = segments[(i + BRAKE_BOARD_LEAD) % total];
-    if (Math.abs(ahead.curve) >= SHARP_CURVE && seg.brakeBoard === 0) {
-      seg.brakeBoard = ahead.curve > 0 ? 1 : 2;
-    }
-    if (seg.brakeBoard === 0 && i % 3 === 0 && chance(rng, 0.55)) {
-      seg.tree = chance(rng, 0.3) ? 2 : 1;
-      seg.treeSide = chance(rng, 0.5) ? -1 : 1;
-    }
-    if (seg.tree === 0 && i % 11 === 0 && chance(rng, 0.6)) {
-      seg.tree = trackDef.id === 'harbour' ? 4 : 3;
-      seg.treeSide = chance(rng, 0.5) ? -1 : 1;
+    if (i % 4 === 0) {
+      s.props.push({ kind: 'post', offset: -1.42 });
+      s.props.push({ kind: 'post', offset: 1.42 });
     }
   }
-  return { segments, length: total * SEG_LEN, count: total };
+  // Brake boards on the outside of every hairpin, counting down 3-2-1.
+  for (let i = 1; i < n; i++) {
+    const here = segments[i].curve;
+    const before = segments[i - 1].curve;
+    if (Math.abs(here) >= 1 && Math.abs(before) < 1) {
+      let peak = 0;
+      for (let k = i; k < Math.min(n, i + 30); k++) peak = Math.max(peak, Math.abs(segments[k].curve));
+      if (peak < HAIRPIN) continue;
+      const side = here > 0 ? 1.62 : -1.62; // outside of the bend
+      [36, 24, 12].forEach((back, j) => {
+        const at = (i - back + n) % n;
+        segments[at].props.push({ kind: 'board', offset: side, label: String(3 - j) });
+      });
+      for (let k = i; k < Math.min(n, i + 16); k += 2) segments[k].props.push({ kind: 'chevron', offset: side, dir: Math.sign(here) });
+      segments[(i - 6 + n) % n].brakeZone = true;
+    }
+  }
+  // Start / finish: chequered tarmac and the gantry above it.
+  segments[0].checker = true;
+  segments[1].checker = true;
+  segments[1].props.push({ kind: 'gantry', offset: 0 });
 }
 
-// Top-down outline of the track for the minimap: integrate the curve
-// into a heading and walk it. x and z are normalised separately so
-// the shape fills the minimap instead of collapsing to a line.
-export function trackOutline(track) {
-  const pts = [];
-  let heading = 0;
+// A flat outline of the circuit for the minimap: integrate heading along the
+// segments, then spread the closing error so the loop meets itself.
+function traceOutline(segments) {
+  const points = [];
   let x = 0;
-  let z = 0;
-  for (const seg of track.segments) {
-    heading += seg.curve * 0.004;
-    x += Math.sin(heading) * SEG_LEN;
-    z += Math.cos(heading) * SEG_LEN;
-    pts.push([x, z]);
+  let y = 0;
+  let heading = -Math.PI / 2;
+  const turnTotal = segments.reduce((sum, s) => sum + s.curve, 0);
+  const turnFix = (Math.PI * 2 * Math.sign(turnTotal || 1) - turnTotal * 0.0105) / segments.length;
+  for (const s of segments) {
+    heading += s.curve * 0.0105 + turnFix;
+    x += Math.cos(heading);
+    y += Math.sin(heading);
+    points.push([x, y]);
   }
-  let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-  for (const [px, pz] of pts) {
-    if (px < minX) minX = px;
-    if (px > maxX) maxX = px;
-    if (pz < minZ) minZ = pz;
-    if (pz > maxZ) maxZ = pz;
-  }
-  const spanX = Math.max(maxX - minX, 1);
-  const spanZ = Math.max(maxZ - minZ, 1);
-  return pts.map(([px, pz]) => [
-    (px - (minX + maxX) / 2) / spanX * 2,
-    (pz - (minZ + maxZ) / 2) / spanZ * 2,
-  ]);
+  const [ex, ey] = points[points.length - 1];
+  return points.map(([px, py], i) => [px - (ex * i) / points.length, py - (ey * i) / points.length]);
 }
 
-// The curve a few segments ahead, for AI braking and the autopilot.
-export function curveAhead(track, segmentIndex, look) {
-  let worst = 0;
-  for (let i = 1; i <= look; i++) {
-    const c = track.segments[(segmentIndex + i) % track.count].curve;
-    if (Math.abs(c) > Math.abs(worst)) worst = c;
-  }
-  return worst;
+export function segmentAt(track, z) {
+  const n = track.segments.length;
+  const i = Math.floor(z / ROAD.segmentLength) % n;
+  return track.segments[(i + n) % n];
 }
 
-// Segment index for a distance along the track (wraps).
-export function segmentAt(track, distance) {
-  const d = ((distance % track.length) + track.length) % track.length;
-  return Math.floor(d / SEG_LEN) % track.count;
+export function wrapZ(track, z) {
+  const L = track.length;
+  return ((z % L) + L) % L;
 }

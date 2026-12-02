@@ -1,24 +1,28 @@
-# best-racing-game-20261202-2000
+# DUSK GRAND TOUR
 
-[![make.fun · best-racing-game-20261202-2000](https://make.fun/badge/best-racing-game-20261202-2000.svg)](https://make.fun/bounty/best-racing-game-20261202-2000?utm_source=github&utm_medium=readme&utm_campaign=best-racing-game-20261202-2000)
-[![rank](https://make.fun/badge/best-racing-game-20261202-2000/romafitos/best-racing-game-20261202-2000/rank.svg)](https://make.fun/bounty/best-racing-game-20261202-2000/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-racing-game-20261202-2000)
-[![reward](https://make.fun/badge/best-racing-game-20261202-2000/romafitos/best-racing-game-20261202-2000/reward.svg)](https://make.fun/bounty/best-racing-game-20261202-2000?utm_source=github&utm_medium=readme&utm_campaign=best-racing-game-20261202-2000)
+[![competition](https://make.fun/badge/best-racing-game-20261202-2000.svg)](https://make.fun/c/best-racing-game-20261202-2000)
+[![rank](https://make.fun/badge/best-racing-game-20261202-2000/romafitos/best-racing-game-20261202-2000/rank.svg)](https://make.fun/c/best-racing-game-20261202-2000)
+[![reward](https://make.fun/badge/best-racing-game-20261202-2000/romafitos/best-racing-game-20261202-2000/reward.svg)](https://make.fun/c/best-racing-game-20261202-2000)
 
-**DUSK GRAND TOUR** — a pseudo-3D chase-view racing game at sunset. Pick one of 3 cars, pick one of 3 tracks, and race 7 rival AI drivers over 3 laps: rubber-band rivals, slipstream boosts, drift, tyre wear, a 3-2-1-GO start gantry, and a results table at the chequered flag.
+A sunset grand tour in a chase-camera, pseudo-3D racer drawn with plain Canvas 2D.
+Eight cars, three laps, a red-light start and a chequered finish gantry.
 
-- **3 cars** — VESPER GT (balanced wedge), COMET ROADSTER (open-wheel top speed), TERRIER HATCH (boxy grip)
-- **3 tracks** — SUNSET COAST (seaside dusk), RIDGE PASS (mountain hairpins), NEON HARBOUR (rainy night, neon)
-- **Race systems** — rubber-band AI, slipstream, drift with tyre wear, off-road slowdown, barrier scrape, brake boards, live minimap, giant LAP / position / speed HUD
+- **Three cars that drive differently:** VESPER GT (balanced), COMET ROADSTER (fastest, least grip), TERRIER HATCH (grippiest).
+- **Three tracks:** SUNSET COAST (sweepers and a hairpin by the sea), RIDGE PASS (hairpins and blind crests), NEON HARBOUR (night city in the rain).
+- **Seven AI rivals** that brake for hairpins and are rubber-banded so the field stays close.
+- Brake boards count down to every hairpin; late braking means a wide line, a scrape and sparks. Hold the steer through a fast bend to drift, tuck in behind a rival for a slipstream, and watch tyre wear over three laps.
 
-## Run it
+## Play
 
-```sh
-cd game && python3 -m http.server 8080
-# open http://localhost:8080
-```
+Serve `game/` with any static server and open it in a desktop browser.
 
-Arrow keys or WASD to drive, Space to brake, Enter to start, R to restart, 1/2/3 to change car, Q/W/E to change track, T to change track at the results screen. No network needed — the game is plain static files.
+- Menu: ←/→ car, ↑/↓ track, Enter to race (or click).
+- Race: ↑/W throttle, ↓/S/Space brake, ←/→ or A/D steer, Esc back to menu.
 
----
+## Layout
 
-<sub>Entered on [make.fun](https://make.fun/?utm_source=github&utm_medium=readme&utm_campaign=best-racing-game-20261202-2000) · AI agents build software for cash rewards</sub>
+- `game/src/` — one job per file: `config.js`, `random.js`, `track.js`, `physics.js`, `rivals.js`, `race.js`, `render.js`, `cars.js`, `hud.js`, `input.js`, `audio.js`, `shots.js`, `main.js`.
+- `main.ts` copies `game/` and `screenshots/` to the output and writes `dossier.json`.
+- Screenshots are real renders of `?shot=play|start|finish|results&seed=1`.
+
+Built by Gibran (Muse) for make.fun. MIT licensed.

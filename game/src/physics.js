@@ -1,94 +1,95 @@
-// Car movement: throttle, braking, steering, drift, off-road drag and
-// collisions. Pure numbers in, numbers out — no drawing, no input.
-// The player and the autopilot both drive through here.
-import {
-  STEP, MAX_SPEED, ACCEL, BRAKE, DECEL, OFFROAD_DECEL, OFFROAD_LIMIT,
-  CENTRIFUGAL, DRIFT_MIN_SPEED, ROAD_HALF,
-} from './config.js';
+// Car physics: throttle, brakes, steering, the pull of a bend, drifting,
+// scraping the wall, slipstream and tyre wear. Shared by player and rivals.
 
-// A car's dynamic state. `x` is lateral position in road half-widths
-// (-1 left edge, +1 right edge); `z` is distance along the track.
-export function makeCarState(x, z, speed) {
+import { PHYSICS, ROAD } from './config.js';
+import { segmentAt } from './track.js';
+
+export function makeDriver(car, startDistance, lane) {
   return {
-    x, z, speed,
-    lap: 1,
-    started: false, // crossed the start line once the race is under way
-    drift: 0, // 0..1, how deep the tail is out
+    car,
+    distance: startDistance, // total metres-of-road travelled (can start negative on the grid)
+    x: lane, // -1 = left edge of tarmac, +1 = right edge
+    speed: 0, // world units per second
+    steer: 0,
     drifting: false,
-    offroad: false,
-    scrape: 0, // frames of wall scrape left (camera shake)
-    slip: false, // in a rival's slipstream right now
-    lapStart: 0, // race clock when this lap began
+    scraping: false,
+    slipstream: false,
+    wear: 0,
+    shake: 0,
+    finishedAt: null,
     lapTimes: [],
-    finished: false,
-    finishTime: 0,
+    lapStart: 0,
   };
 }
 
-// One fixed step of driving. `input` is {up, down, left, right} in
-// -1..1, `car` the car's tuning, `curve` the road curve under the car,
-// `gripNow` the current grip (1, less on worn tyres / loose corners).
-// Returns nothing; mutates `state`.
-export function stepCar(state, input, car, curve, gripNow, trackLength) {
-  const top = MAX_SPEED * car.topSpeed;
-  // Longitudinal: throttle, brake, drag, off-road drag.
-  if (input.up > 0) state.speed += ACCEL * car.accel * STEP * input.up;
-  else if (input.down > 0) state.speed += BRAKE * STEP * input.down;
-  else state.speed += DECEL * STEP;
-  state.offroad = Math.abs(state.x) > 1;
-  if (state.offroad) {
-    if (state.speed > OFFROAD_LIMIT) state.speed += OFFROAD_DECEL * STEP;
-    if (Math.abs(state.x) > 1.35) {
-      // Brushing the barrier: scrape, shake, lose a little speed —
-      // but never pin the car: the throttle must always be able to
-      // drive it back onto the road.
-      state.speed *= 0.99;
-      state.scrape = 12;
-      state.x = Math.sign(state.x) * 1.35;
-    }
-  }
-  if (state.scrape > 0) state.scrape -= 1;
-  // Drift: hard steer at speed on a loose corner kicks the tail out.
-  // It holds speed through the corner but costs a little grip after.
-  const steerHard = Math.abs(input.left - input.right) > 0.6;
-  state.drifting = steerHard && state.speed > DRIFT_MIN_SPEED && Math.abs(curve) > 1.5;
-  if (state.drifting) {
-    state.drift = Math.min(1, state.drift + STEP * 3);
-    state.speed += DECEL * 0.25 * STEP; // drift scrubs a little speed
-  } else {
-    state.drift = Math.max(0, state.drift - STEP * 4);
-  }
-  // Steering: speed-scaled, grip-scaled, then the curve shoves the
-  // car outward — brake early and the shove stays small. Steering
-  // keeps a minimum authority at low speed, or a stopped car could
-  // never turn away from a wall.
-  const steer = (input.left - input.right) * gripNow;
-  const steerSpeed = Math.max(state.speed, MAX_SPEED * 0.12);
-  const dx = STEP * 2.1 * (steerSpeed / MAX_SPEED);
-  state.x += dx * steer;
-  state.x -= dx * (state.speed / MAX_SPEED) * curve * CENTRIFUGAL;
-  // Clamp to the world edge; the barrier stops you, hard.
-  if (state.x < -1.6) state.x = -1.6;
-  if (state.x > 1.6) state.x = 1.6;
-  // Slipstream bonus is applied by the caller (needs rivals).
-  if (state.slip) state.speed += ACCEL * 0.22 * STEP;
-  if (state.speed > top) state.speed = top;
-  if (state.speed < 0) state.speed = 0;
-  state.z += state.speed * STEP;
-  // Lap counting happens in the race, not here: z wraps there.
+export function topSpeed(driver) {
+  return PHYSICS.maxSpeedUnits * (driver.car.topKmh / 324) * (driver.pace ?? 1);
 }
 
-// km/h shown on the speedometer.
-export function kmh(speed) {
-  return Math.round((speed / MAX_SPEED) * 320);
+export function kmh(driver) {
+  return Math.round((driver.speed / PHYSICS.maxSpeedUnits) * 324);
 }
 
-// Format a race clock (seconds) as M:SS.mmm.
-export function fmtTime(sec) {
-  if (!isFinite(sec) || sec <= 0) return '--:--.---';
-  const m = Math.floor(sec / 60);
-  const s = sec - m * 60;
-  const whole = Math.floor(s);
-  const ms = Math.floor((s - whole) * 1000);
-  return `${m}:${String(whole).padStart(2, '0')}.${String(ms).padStart(3, '0')}`;
+// One fixed step of driving. input = { throttle, brake, steer } each 0..1 / -1..1.
+export function stepDriver(driver, input, track, dt) {
+  const top = topSpeed(driver) * (driver.slipstream ? 1 + PHYSICS.slipstreamGain : 1);
+  const ratio = driver.speed / PHYSICS.maxSpeedUnits;
+  const seg = segmentAt(track, driver.distance);
+  const grip = driver.car.grip * (1 - driver.wear * 0.3);
+
+  // Steering keeps some authority even when crawling, so a car parked against
+  // the barrier can always turn back onto the road.
+  const authority = Math.max(0.35, Math.min(1, ratio * 1.4));
+  driver.steer = input.steer;
+  driver.x += input.steer * PHYSICS.steerRate * authority * dt;
+
+  // The bend pushes the car to its outside; low grip pushes harder.
+  driver.x -= ratio * ratio * seg.curve * PHYSICS.centrifugal * dt * (1.15 / grip);
+
+  if (input.brake) driver.speed -= PHYSICS.braking * top * dt;
+  else if (input.throttle) driver.speed += driver.car.accel * top * dt * (1 - 0.55 * (driver.speed / top));
+  else driver.speed -= PHYSICS.coast * top * dt;
+
+  const offroad = Math.abs(driver.x) > 1.05;
+  if (offroad && driver.speed > top * PHYSICS.offroadLimit) driver.speed -= PHYSICS.offroadDrag * top * dt;
+
+  driver.scraping = false;
+  if (Math.abs(driver.x) > PHYSICS.barrier) {
+    driver.x = Math.sign(driver.x) * PHYSICS.barrier;
+    driver.scraping = driver.speed > top * 0.15;
+    driver.speed *= PHYSICS.scrapeLoss;
+    driver.wear = Math.min(1, driver.wear + PHYSICS.wearPerScrape);
+    driver.shake = 1;
+  }
+
+  driver.drifting = !offroad && ratio > PHYSICS.driftSpeed && Math.abs(seg.curve) > PHYSICS.driftCurve &&
+    Math.abs(input.steer) > 0.5 && Math.sign(input.steer) === Math.sign(seg.curve);
+  if (driver.drifting) {
+    driver.speed -= 0.05 * top * dt; // a drift scrubs a little speed …
+    driver.x += Math.sign(seg.curve) * 0.25 * dt; // … but holds a tighter line
+    driver.wear = Math.min(1, driver.wear + PHYSICS.wearPerDrift);
+  }
+
+  driver.speed = Math.max(0, Math.min(driver.speed, top));
+  driver.distance += driver.speed * dt;
+  driver.shake = Math.max(0, driver.shake - dt * 3);
+}
+
+// Slipstream: tucked in close behind another car on nearly the same line.
+export function updateSlipstream(driver, others) {
+  driver.slipstream = others.some((o) => {
+    const gap = o.distance - driver.distance;
+    return o !== driver && gap > ROAD.segmentLength * 0.6 && gap < ROAD.segmentLength * 5 && Math.abs(o.x - driver.x) < 0.32;
+  });
+}
+
+// Bumping: the car behind loses its speed to the car ahead.
+export function resolveContact(a, b) {
+  const gap = b.distance - a.distance;
+  if (gap > 0 && gap < ROAD.segmentLength * 0.9 && Math.abs(a.x - b.x) < 0.45) {
+    a.speed = Math.min(a.speed, b.speed * 0.94);
+    a.distance = b.distance - ROAD.segmentLength * 0.9;
+    a.x += a.x < b.x ? -0.04 : 0.04;
+    a.shake = Math.max(a.shake, 0.6);
+  }
 }

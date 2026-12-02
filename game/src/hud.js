@@ -1,228 +1,189 @@
-// The HUD: LAP, position, speed, clock, minimap, messages — all on
-// canvas, all huge, all off the road. Plus the countdown lights and
-// the results table. One job: paint information over a race frame.
-import { VIEW_W, VIEW_H, LAPS, MAX_SPEED } from './config.js';
-import { kmh, fmtTime } from './physics.js';
+// HUD: giant lap / position / speed readouts kept off the road, the minimap,
+// countdown numerals, event banners, the title menu and the results table.
 
-const FONT = 'Arial, Helvetica, sans-serif';
-const OUTLINE = 6; // dark outline width for text (reads at 300 px)
+import { CARS, HUD_FONT, RACE, TRACKS, VIEW } from './config.js';
+import { kmh } from './physics.js';
+import { formatTime, lapOf, positionOf, standings } from './race.js';
 
-// Big text with a dark outline so it survives the sunset.
-function bigText(ctx, text, x, y, size, color, align = 'left', weight = 900) {
-  ctx.font = `${weight} ${size}px ${FONT}`;
+const W = VIEW.width;
+const H = VIEW.height;
+
+function text(ctx, str, x, y, size, colour = '#fff', align = 'left', outline = 8) {
+  ctx.font = `${size}px ${HUD_FONT}`;
   ctx.textAlign = align;
   ctx.textBaseline = 'alphabetic';
-  ctx.lineWidth = Math.max(3, size / 9);
-  ctx.strokeStyle = 'rgba(8,8,16,0.85)';
-  ctx.strokeText(text, x, y);
-  ctx.fillStyle = color;
-  ctx.fillText(text, x, y);
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = 'rgba(12,8,24,0.92)';
+  ctx.lineWidth = outline;
+  ctx.strokeText(str, x, y);
+  ctx.fillStyle = colour;
+  ctx.fillText(str, x, y);
 }
 
-// A translucent dark chip behind a HUD block.
-function chip(ctx, x, y, w, h, alpha = 0.42) {
-  ctx.fillStyle = `rgba(8,10,20,${alpha})`;
+function panel(ctx, x, y, w, h) {
+  ctx.fillStyle = 'rgba(14,10,30,0.62)';
   ctx.beginPath();
-  ctx.roundRect(x, y, w, h, 12);
+  ctx.roundRect(x, y, w, h, 14);
   ctx.fill();
 }
 
-// The in-race HUD. `race` carries player/rivals/clock; `msg` is a
-// transient centre banner (FINAL LAP, SLIPSTREAM, BRAKE!).
-export function paintHud(ctx, race, msg) {
-  const { player, car, trackDef, clock, bestLap, position, tyre } = race;
-  // Top-left: LAP + position, the two numbers that matter most.
-  chip(ctx, 18, 16, 300, 108);
-  bigText(ctx, `LAP ${Math.min(player.lap, LAPS)}/${LAPS}`, 36, 68, 56, '#ffffff');
-  bigText(ctx, `P${position}/8`, 36, 116, 44, position <= 3 ? '#ffd94d' : '#ffffff');
-  // Top-centre: race clock + best lap.
-  chip(ctx, VIEW_W / 2 - 150, 16, 300, 76);
-  bigText(ctx, fmtTime(clock), VIEW_W / 2, 52, 34, '#ffffff', 'center');
-  bigText(ctx, `BEST ${fmtTime(bestLap)}`, VIEW_W / 2, 82, 22, '#c8d4e8', 'center', 700);
-  // Top-right: minimap of the whole track with 8 dots.
-  paintMinimap(ctx, race);
-  // Bottom-right: speed, huge.
-  const speed = kmh(player.speed);
-  chip(ctx, VIEW_W - 330, VIEW_H - 128, 312, 112);
-  bigText(ctx, `${speed}`, VIEW_W - 138, VIEW_H - 34, 84, '#ffffff', 'right');
-  bigText(ctx, 'km/h', VIEW_W - 44, VIEW_H - 40, 30, '#ffd94d', 'right', 800);
-  // Speedometer arc under the number.
-  const arcX = VIEW_W - 174;
-  const arcY = VIEW_H - 22;
-  ctx.strokeStyle = 'rgba(255,255,255,0.25)';
-  ctx.lineWidth = 8;
-  ctx.beginPath();
-  ctx.arc(arcX, arcY, 52, Math.PI, Math.PI * 2);
-  ctx.stroke();
-  ctx.strokeStyle = '#ff5a3c';
-  ctx.beginPath();
-  ctx.arc(arcX, arcY, 52, Math.PI, Math.PI + Math.PI * (speed / 320));
-  ctx.stroke();
-  // Bottom-left: car name + tyre wear bar.
-  chip(ctx, 18, VIEW_H - 108, 330, 92);
-  bigText(ctx, car.name, 36, VIEW_H - 62, 30, '#ffffff');
-  bigText(ctx, `${trackDef.name}  ·  ${car.desc}`, 36, VIEW_H - 30, 20, '#c8d4e8', 'left', 700);
-  // Tyre bar: fades on lap 3 unless you brake cleanly.
-  ctx.fillStyle = 'rgba(255,255,255,0.25)';
-  ctx.fillRect(36, VIEW_H - 22, 120, 8);
-  ctx.fillStyle = tyre > 0.6 ? '#37d67a' : tyre > 0.35 ? '#ffd94d' : '#ff5a3c';
-  ctx.fillRect(36, VIEW_H - 22, 120 * tyre, 8);
-  bigText(ctx, 'TYRES', 164, VIEW_H - 14, 15, '#c8d4e8', 'left', 700);
-  // Centre banner for race events.
-  if (msg) {
-    bigText(ctx, msg, VIEW_W / 2, 190, 54, msg === 'BRAKE!' ? '#ff5a3c' : '#ffd94d', 'center');
+export function drawHud(ctx, race) {
+  const p = race.player;
+  const lap = lapOf(race, p);
+  const pos = positionOf(race, p);
+
+  // Top-left: lap and position, huge.
+  panel(ctx, 18, 16, 330, 150);
+  text(ctx, 'LAP', 36, 62, 30, '#ffd166');
+  text(ctx, `${lap}/${RACE.laps}`, 110, 72, 64);
+  text(ctx, 'POS', 36, 146, 30, '#ffd166');
+  text(ctx, `P${pos}/${race.field.length}`, 110, 152, 64, pos <= 3 ? '#7dffb0' : '#ffffff');
+  if (lap === RACE.laps && race.phase === 'racing') text(ctx, 'FINAL LAP', 183, 200, 34, '#ffd166', 'center', 8);
+
+  // Top-centre: race clock and best lap.
+  const clock = Math.max(0, race.phase === 'finished' ? p.finishedAt : race.clock);
+  text(ctx, formatTime(clock), W / 2, 50, 34, '#fff', 'center', 7);
+  text(ctx, `BEST ${formatTime(race.bestLap)}`, W / 2, 84, 22, '#ffd166', 'center', 6);
+
+  drawMinimap(ctx, race, W - 250, 16, 232, 170);
+
+  // Bottom-right: speed, the biggest number on screen.
+  const speed = kmh(p);
+  panel(ctx, W - 330, H - 168, 312, 150);
+  drawNeedle(ctx, W - 174, H - 34, 120, speed / 330);
+  text(ctx, String(speed), W - 118, H - 52, 84, '#fff', 'right', 10);
+  text(ctx, 'km/h', W - 112, H - 52, 26, '#ffd166', 'left', 6);
+
+  // Bottom-left: car name and tyre wear.
+  panel(ctx, 18, H - 108, 300, 90);
+  text(ctx, p.car.name, 34, H - 70, 28, '#fff');
+  text(ctx, 'TYRES', 34, H - 34, 20, '#ffd166', 'left', 5);
+  ctx.fillStyle = 'rgba(255,255,255,0.18)';
+  ctx.fillRect(120, H - 52, 180, 18);
+  const health = 1 - p.wear;
+  ctx.fillStyle = health > 0.6 ? '#7dffb0' : health > 0.3 ? '#ffd166' : '#ff5a5a';
+  ctx.fillRect(120, H - 52, 180 * health, 18);
+
+  // Event tags.
+  const tags = [];
+  if (p.drifting) tags.push(['DRIFT', '#ffd166']);
+  if (p.slipstream) tags.push(['SLIPSTREAM', '#7dd3ff']);
+  if (p.scraping) tags.push(['SCRAPE!', '#ff5a5a']);
+  if (aheadBrakeZone(race)) tags.push(['BRAKE!', '#ff3b30']);
+  tags.slice(0, 2).forEach(([t, c], i) => text(ctx, t, W / 2, 150 + i * 46, 40, c, 'center', 8));
+
+  if (race.banner) text(ctx, race.banner.text, W / 2, 268, 96, race.banner.text === 'GO!' ? '#3dff6e' : '#ffd166', 'center', 14);
+  if (race.phase === 'countdown') {
+    const n = Math.ceil(-race.clock);
+    text(ctx, String(n), W / 2, 372, 170, '#ff3b30', 'center', 16);
   }
 }
 
-// Minimap: track outline + dots for the player (white) and rivals.
-function paintMinimap(ctx, race) {
-  const { outline, player, rivals, track } = race;
-  const bx = VIEW_W - 258;
-  const by = 16;
-  const bw = 240;
-  const bh = 108;
-  chip(ctx, bx, by, bw, bh, 0.5);
-  const cx = bx + bw / 2;
-  const cy = by + bh / 2;
-  const sc = Math.min(bw, bh) * 0.44;
-  ctx.strokeStyle = 'rgba(255,255,255,0.85)';
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  outline.forEach(([ox, oy], i) => {
-    const px = cx + ox * sc;
-    const py = cy + oy * sc;
-    if (i === 0) ctx.moveTo(px, py);
-    else ctx.lineTo(px, py);
-  });
-  ctx.closePath();
-  ctx.stroke();
-  // Dots: rivals first, player on top.
-  for (const r of race.rivals) {
-    const st = r.state;
-    const d = dotFor(ctx, outline, track, st, cx, cy, sc, r.def.body);
-    void d;
-  }
-  dotFor(ctx, outline, track, player, cx, cy, sc, '#ffffff', 5);
+function aheadBrakeZone(race) {
+  const segs = race.track.segments;
+  const i = Math.floor(race.player.distance / 200);
+  const ratio = race.player.speed / 12000;
+  if (ratio < 0.7) return false;
+  for (let k = 0; k < 22; k++) if (segs[((i + k) % segs.length + segs.length) % segs.length].brakeZone) return true;
+  return false;
 }
 
-function dotFor(ctx, outline, track, st, cx, cy, sc, color, rad = 4) {
-  const frac = ((st.z / track.length) % 1 + 1) % 1;
-  const idx = Math.floor(frac * (outline.length - 1));
-  const [ox, oy] = outline[idx];
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.arc(cx + ox * sc, cy + oy * sc, rad, 0, Math.PI * 2);
-  ctx.fill();
+function drawNeedle(ctx, cx, cy, r, frac) {
+  ctx.lineWidth = 10;
+  ctx.strokeStyle = 'rgba(255,255,255,0.2)';
+  ctx.beginPath(); ctx.arc(cx, cy, r, Math.PI, Math.PI * 2); ctx.stroke();
+  ctx.strokeStyle = frac > 0.85 ? '#ff3b30' : '#ffd166';
+  ctx.beginPath(); ctx.arc(cx, cy, r, Math.PI, Math.PI * (1 + Math.min(1, frac))); ctx.stroke();
+}
+
+// The whole circuit's shape, every car a dot on it.
+export function drawMinimap(ctx, race, x, y, w, h) {
+  panel(ctx, x, y, w, h);
+  const pts = race.track.outline;
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const [px, py] of pts) { minX = Math.min(minX, px); maxX = Math.max(maxX, px); minY = Math.min(minY, py); maxY = Math.max(maxY, py); }
+  const scale = Math.min((w - 36) / (maxX - minX), (h - 36) / (maxY - minY));
+  const ox = x + w / 2 - ((minX + maxX) / 2) * scale;
+  const oy = y + h / 2 - ((minY + maxY) / 2) * scale;
+  const at = (d) => {
+    const n = pts.length;
+    const i = ((Math.floor(d / 200) % n) + n) % n;
+    return [ox + pts[i][0] * scale, oy + pts[i][1] * scale];
+  };
+  ctx.lineJoin = 'round';
   ctx.strokeStyle = 'rgba(0,0,0,0.6)';
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-}
-
-// Countdown: giant numeral + three gantry lights over the road.
-export function paintCountdown(ctx, light) {
-  // light: 0 = lights out, 1..3 = reds lit, 4 = GO.
-  const cx = VIEW_W / 2;
-  const cy = 300;
-  if (light >= 1 && light <= 3) {
-    bigText(ctx, `${4 - light}`, cx, cy + 40, 150, '#ffffff', 'center');
-  } else if (light === 4) {
-    bigText(ctx, 'GO!', cx, cy + 40, 150, '#37d67a', 'center');
-  }
-  // The gantry lights row, top centre.
-  const lx = cx - 90;
-  const ly = 150;
-  for (let i = 0; i < 3; i++) {
-    ctx.fillStyle = '#101018';
-    ctx.beginPath();
-    ctx.arc(lx + i * 90, ly, 30, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = i < light && light < 4 ? '#ff2a1e' : i < 3 && light === 4 ? '#37d67a' : '#3a0a0a';
-    ctx.beginPath();
-    ctx.arc(lx + i * 90, ly, 22, 0, Math.PI * 2);
-    ctx.fill();
-  }
-}
-
-// Title / select screen: name, car cards, track cards, controls.
-export function paintTitle(ctx, race, sel) {
-  const { car, trackDef } = race;
-  ctx.fillStyle = 'rgba(10,8,24,0.55)';
-  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
-  bigText(ctx, 'DUSK GRAND TOUR', VIEW_W / 2, 118, 84, '#ffd94d', 'center');
-  bigText(ctx, '3 CARS  ·  3 TRACKS  ·  8 DRIVERS  ·  3 LAPS', VIEW_W / 2, 168, 26, '#ffffff', 'center', 700);
-  // Car cards.
-  race.cars.forEach((c, i) => {
-    const x = 190 + i * 300;
-    const y = 230;
-    const hot = c === car;
-    chip(ctx, x, y, 260, 150, hot ? 0.72 : 0.4);
-    if (hot) {
-      ctx.strokeStyle = '#ffd94d';
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.roundRect(x, y, 260, 150, 12);
-      ctx.stroke();
-    }
-    bigText(ctx, c.name, x + 130, y + 52, 26, c.body === '#e5e7eb' ? '#fff' : c.body, 'center');
-    bigText(ctx, c.desc, x + 130, y + 92, 20, '#c8d4e8', 'center', 700);
-    bigText(ctx, `[${i + 1}]`, x + 130, y + 130, 20, '#ffd94d', 'center', 700);
-  });
-  // Track cards.
-  race.tracks.forEach((t, i) => {
-    const x = 190 + i * 300;
-    const y = 410;
-    const hot = t === trackDef;
-    chip(ctx, x, y, 260, 120, hot ? 0.72 : 0.4);
-    if (hot) {
-      ctx.strokeStyle = '#ffd94d';
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.roundRect(x, y, 260, 120, 12);
-      ctx.stroke();
-    }
-    bigText(ctx, t.name, x + 130, y + 48, 24, '#ffffff', 'center');
-    bigText(ctx, t.tag, x + 130, y + 82, 17, '#c8d4e8', 'center', 700);
-    bigText(ctx, `[${['Q', 'W', 'E'][i]}]`, x + 130, y + 112, 18, '#ffd94d', 'center', 700);
-  });
-  bigText(ctx, 'ARROWS / WASD drive  ·  SPACE brake  ·  ENTER race  ·  R restart', VIEW_W / 2, 600, 22, '#ffffff', 'center', 700);
-  bigText(ctx, 'Brake early for the hairpins. Draft a rival for SLIPSTREAM. Tyres fade on lap 3.', VIEW_W / 2, 636, 20, '#ffd94d', 'center', 700);
-  void sel;
-}
-
-// Results screen: standings table, lap times, best lap.
-export function paintResults(ctx, race) {
-  const { rows, playerName, bestLap, totalTime, trackDef, car } = race;
-  ctx.fillStyle = 'rgba(10,8,24,0.72)';
-  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
-  const myRow = rows.findIndex((r) => r.name === playerName);
-  bigText(ctx, `RACE COMPLETE — P${myRow + 1}/8`, VIEW_W / 2, 96, 58, '#ffd94d', 'center');
-  bigText(ctx, `${trackDef.name}  ·  ${car.name}  ·  TOTAL ${fmtTime(totalTime)}  ·  BEST LAP ${fmtTime(bestLap)}`, VIEW_W / 2, 140, 24, '#ffffff', 'center', 700);
-  // Table header.
-  const tx = 330;
-  const ty = 190;
-  bigText(ctx, 'POS', tx, ty, 22, '#c8d4e8', 'left', 700);
-  bigText(ctx, 'DRIVER', tx + 90, ty, 22, '#c8d4e8', 'left', 700);
-  bigText(ctx, 'TIME', tx + 430, ty, 22, '#c8d4e8', 'left', 700);
-  bigText(ctx, 'GAP', tx + 560, ty, 22, '#c8d4e8', 'left', 700);
-  ctx.strokeStyle = 'rgba(255,255,255,0.35)';
-  ctx.lineWidth = 2;
+  ctx.lineWidth = 10;
   ctx.beginPath();
-  ctx.moveTo(tx, ty + 12);
-  ctx.lineTo(tx + 640, ty + 12);
+  pts.forEach(([px, py], i) => (i ? ctx.lineTo(ox + px * scale, oy + py * scale) : ctx.moveTo(ox + px * scale, oy + py * scale)));
+  ctx.closePath(); ctx.stroke();
+  ctx.strokeStyle = '#f4f1ea';
+  ctx.lineWidth = 4;
   ctx.stroke();
-  const winner = rows[0];
-  rows.forEach((r, i) => {
-    const y = ty + 48 + i * 44;
-    const mine = r.name === playerName;
-    if (mine) {
-      ctx.fillStyle = 'rgba(255,217,77,0.16)';
-      ctx.fillRect(tx - 16, y - 28, 672, 40);
-    }
-    bigText(ctx, `${i + 1}`, tx, y, 26, mine ? '#ffd94d' : '#ffffff');
-    bigText(ctx, r.name, tx + 90, y, 26, mine ? '#ffd94d' : '#ffffff');
-    bigText(ctx, r.finished ? fmtTime(r.time) : 'DNF', tx + 430, y, 26, '#ffffff');
-    const gap = r.finished && winner.finished ? `+${(r.time - winner.time).toFixed(3)}` : '—';
-    bigText(ctx, i === 0 ? '—' : gap, tx + 560, y, 26, '#c8d4e8', 'left', 700);
+  const [fx, fy] = at(0);
+  ctx.fillStyle = '#ffd166';
+  ctx.fillRect(fx - 7, fy - 3, 14, 6);
+  for (const d of race.field) {
+    if (d.isPlayer) continue;
+    const [dx, dy] = at(d.distance);
+    ctx.fillStyle = d.car.paint;
+    ctx.beginPath(); ctx.arc(dx, dy, 5, 0, Math.PI * 2); ctx.fill();
+  }
+  const [px, py] = at(race.player.distance);
+  ctx.fillStyle = '#fff';
+  ctx.strokeStyle = '#e8432e';
+  ctx.lineWidth = 3;
+  ctx.beginPath(); ctx.arc(px, py, 8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+}
+
+// Title menu: pick a car and a track.
+export function drawMenu(ctx, menu, drawPreview) {
+  ctx.fillStyle = 'rgba(10,6,24,0.55)';
+  ctx.fillRect(0, 0, W, H);
+  text(ctx, 'DUSK GRAND TOUR', W / 2, 110, 76, '#ffd166', 'center', 12);
+  text(ctx, '3 LAPS  ·  8 CARS  ·  3 TRACKS', W / 2, 152, 26, '#fff', 'center', 6);
+  CARS.forEach((car, i) => {
+    const x = 160 + i * 320;
+    const on = i === menu.car;
+    panel(ctx, x, 190, 300, 200);
+    if (on) { ctx.strokeStyle = '#ffd166'; ctx.lineWidth = 5; ctx.strokeRect(x + 3, 193, 294, 194); }
+    drawPreview(car, x + 150, 320, 170);
+    text(ctx, car.name, x + 150, 352, 26, on ? '#ffd166' : '#fff', 'center', 6);
+    text(ctx, car.note, x + 150, 378, 16, '#ddd', 'center', 4);
   });
-  bigText(ctx, 'ENTER — race again   ·   T — change track', VIEW_W / 2, 640, 22, '#ffffff', 'center', 700);
+  TRACKS.forEach((t, i) => {
+    const x = 160 + i * 320;
+    const on = i === menu.track;
+    panel(ctx, x, 410, 300, 90);
+    if (on) { ctx.strokeStyle = '#ffd166'; ctx.lineWidth = 5; ctx.strokeRect(x + 3, 413, 294, 84); }
+    text(ctx, t.name, x + 150, 450, 28, on ? '#ffd166' : '#fff', 'center', 6);
+    text(ctx, t.blurb, x + 150, 480, 16, '#ddd', 'center', 4);
+  });
+  text(ctx, '←/→ CAR   ↑/↓ TRACK   ENTER RACE', W / 2, 560, 28, '#fff', 'center', 7);
+  text(ctx, 'ARROWS / WASD DRIVE  ·  SPACE BRAKE  ·  MOUSE CLICK TO PICK', W / 2, 600, 20, '#ddd', 'center', 5);
+}
+
+// Results: the race has an ending and a table to prove it.
+export function drawResults(ctx, race) {
+  const rows = standings(race);
+  const me = rows.find((r) => r.isPlayer);
+  ctx.fillStyle = 'rgba(10,6,24,0.72)';
+  ctx.fillRect(0, 0, W, H);
+  text(ctx, `RACE COMPLETE — P${me.place}/${rows.length}`, W / 2, 86, 58, me.place <= 3 ? '#7dffb0' : '#ffd166', 'center', 12);
+  text(ctx, `${race.track.spec.name}  ·  ${RACE.laps} LAPS  ·  ${race.player.car.name}`, W / 2, 124, 24, '#fff', 'center', 6);
+  panel(ctx, 190, 146, 900, 470);
+  const cols = [230, 300, 560, 820, 1050];
+  ['POS', 'DRIVER', 'CAR', 'TIME', 'BEST LAP'].forEach((h, i) => text(ctx, h, cols[i], 184, 20, '#ffd166', i === 4 ? 'right' : 'left', 4));
+  const fastest = Math.min(...rows.map((r) => r.best ?? Infinity));
+  rows.forEach((r, i) => {
+    const y = 232 + i * 48;
+    if (r.isPlayer) { ctx.fillStyle = 'rgba(255,209,102,0.22)'; ctx.fillRect(200, y - 34, 880, 46); }
+    ctx.fillStyle = r.paint;
+    ctx.fillRect(282, y - 24, 8, 28);
+    text(ctx, String(r.place), cols[0], y, 30, '#fff', 'left', 5);
+    text(ctx, r.name, cols[1], y, 30, r.isPlayer ? '#ffd166' : '#fff', 'left', 5);
+    text(ctx, r.car, cols[2], y, 22, '#ddd', 'left', 4);
+    text(ctx, i === 0 ? formatTime(r.time) : `+${(r.time - rows[0].time).toFixed(3)}`, cols[3], y, 28, '#fff', 'left', 5);
+    text(ctx, formatTime(r.best), cols[4], y, 24, r.best === fastest ? '#c18cff' : '#ddd', 'right', 4);
+  });
+  text(ctx, `FASTEST LAP ${formatTime(fastest)}   ·   PRESS ENTER TO RACE AGAIN`, W / 2, 660, 24, '#fff', 'center', 6);
 }
